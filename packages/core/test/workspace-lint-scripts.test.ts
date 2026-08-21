@@ -73,15 +73,39 @@ function eslintConfigDirs(): { label: string; dir: string; config: string }[] {
     const config = ["eslint.config.ts", "eslint.config.js", "eslint.config.mjs", "eslint.config.cjs"]
       .map((name) => join(dir, name))
       .find((file) => existsSync(file));
-    return config ? [{ label: config.replace(`${REPO_ROOT}/`, ""), dir, config }] : [];
+    return config ? [{ label: relative(config), dir, config }] : [];
   });
+}
+
+function relative(path: string): string {
+  return path.replace(`${REPO_ROOT}/`, "");
+}
+
+function runEslint(dir: string, args: string[], input?: string) {
+  const result = spawnSync(localEslintBin(dir), args, {
+    cwd: dir,
+    encoding: "utf8",
+    input,
+    timeout: ESLINT_TIMEOUT_MS,
+  });
+
+  // spawnSync blocks the event loop, so vitest's per-test timeout can never fire
+  // while eslint runs; the child needs its own. A spawn failure or that timeout
+  // leaves status/stdout/stderr null, which would otherwise slip past the
+  // assertions below as an empty result.
+  expect(
+    result.error,
+    `eslint did not run in ${relative(dir)}: ${result.error?.message ?? ""}`,
+  ).toBeUndefined();
+
+  return result;
 }
 
 function localEslintBin(dir: string): string {
   const bin = join(dir, "node_modules", ".bin", "eslint");
   if (!existsSync(bin)) {
     throw new Error(
-      `${dir.replace(`${REPO_ROOT}/`, "")} has an eslint config but no local eslint binary. ` +
+      `${relative(dir)} has an eslint config but no local eslint binary. ` +
         `Run \`bun install\` at the repo root - it runs apps/email's postinstall, which installs ` +
         `the nested server and client dependencies these lint scripts need.`,
     );
@@ -94,6 +118,13 @@ describe("workspace lint scripts", () => {
     expect(workspaces.length).toBeGreaterThan(0);
   });
 
+  // Declaration-level check only: it reads each manifest's `lint` string and
+  // executes nothing. It does not catch a workspace that routes lint through an
+  // indirection (`"lint": "bun run lint:next"` alongside `"lint:next": "next
+  // lint"`), and it does not catch a workspace that drops its `lint` key
+  // altogether - either still passes here while root `bun run lint` breaks or
+  // silently stops covering that workspace. The eslint tests below are the ones
+  // that actually execute their subject.
   it("no workspace invokes `next lint`, removed in Next 16", () => {
     const offenders = workspaces
       .filter(({ manifest }) => /\bnext\s+lint\b/.test(manifest.scripts?.lint ?? ""))
@@ -142,15 +173,9 @@ describe("workspace lint scripts", () => {
   it.each(configs)(
     "eslint resolves $label",
     ({ dir, config }) => {
-      const result = spawnSync(localEslintBin(dir), ["--print-config", config], {
-        cwd: dir,
-        encoding: "utf8",
-      });
+      const result = runEslint(dir, ["--print-config", config]);
 
-      expect(
-        result.status,
-        `eslint could not load ${config.replace(`${REPO_ROOT}/`, "")}:\n${result.stderr}`,
-      ).toBe(0);
+      expect(result.status, `eslint could not load ${relative(config)}:\n${result.stderr}`).toBe(0);
       expect(JSON.parse(result.stdout)).toBeTypeOf("object");
     },
     ESLINT_TIMEOUT_MS,
@@ -176,10 +201,10 @@ describe("workspace lint scripts", () => {
         "",
       ].join("\n");
 
-      const result = spawnSync(
-        localEslintBin(dir),
+      const result = runEslint(
+        dir,
         ["--stdin", "--stdin-filename", "app/hook-order-probe.tsx", "--format", "json"],
-        { cwd: dir, encoding: "utf8", input: source },
+        source,
       );
 
       expect(result.stdout, `eslint produced no report:\n${result.stderr}`).not.toBe("");

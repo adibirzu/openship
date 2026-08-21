@@ -19,7 +19,9 @@ Per-package scripts are the source of truth (`turbo run test` / `turbo run lint`
 define `lint` as `tsc --noEmit`. CI (`.github/workflows/ci.yml`) does **not** run
 it — it typechecks only `apps/api` and `apps/dashboard` directly, so workspace
 lint scripts can rot without CI noticing. `packages/core/test/workspace-lint-scripts.test.ts`
-is the regression fence for that gap; run root lint before assuming a lint script works.
+guards part of that gap: it runs eslint against every flat config, but only reads
+manifest strings for the rest, so it does not prove any workspace's lint script
+actually runs. Run root lint before assuming a lint script works.
 
 Two sharp edges it guards:
 
