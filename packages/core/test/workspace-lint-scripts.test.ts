@@ -7,8 +7,8 @@ import { describe, expect, it } from "vitest";
 // `bun run lint` at the repo root fans out through turbo to every workspace, but
 // CI only ever typechecks apps/api and apps/dashboard directly - the root lint
 // command itself is never exercised there. Four workspace lint scripts rotted
-// unnoticed behind that gap and blocked every commit that ran the pre-commit
-// hook:
+// unnoticed behind that gap and broke every commit gate that did run root lint
+// (this repo ships no pre-commit hook of its own - see .githooks):
 //
 //   - apps/web + apps/dashboard ran `next lint`, removed in Next 16.
 //   - apps/email delegated to server, which had no `lint` script at all, so
@@ -70,7 +70,12 @@ function eslintConfigDirs(): { label: string; dir: string; config: string }[] {
   const candidates = workspaces.flatMap(({ dir }) => [dir, ...childDirs(dir)]);
 
   return candidates.flatMap((dir) => {
-    const config = ["eslint.config.ts", "eslint.config.js", "eslint.config.mjs", "eslint.config.cjs"]
+    const config = [
+      "eslint.config.ts",
+      "eslint.config.js",
+      "eslint.config.mjs",
+      "eslint.config.cjs",
+    ]
       .map((name) => join(dir, name))
       .find((file) => existsSync(file));
     return config ? [{ label: relative(config), dir, config }] : [];
@@ -214,9 +219,10 @@ describe("workspace lint scripts", () => {
         messages: { ruleId: string | null }[];
       }[];
 
-      expect(report.fatalErrorCount, `eslint could not parse the TSX probe:\n${result.stdout}`).toBe(
-        0,
-      );
+      expect(
+        report.fatalErrorCount,
+        `eslint could not parse the TSX probe:\n${result.stdout}`,
+      ).toBe(0);
       expect(report.messages.map((message) => message.ruleId)).toContain(
         "react-hooks/rules-of-hooks",
       );
