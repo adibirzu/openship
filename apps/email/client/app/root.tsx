@@ -134,6 +134,13 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
 
   // Runs before the 404 early return below so the hook order stays stable across
   // renders; a 404 is an expected route outcome, so it still logs nothing.
+  //
+  // apps/email/client has no test harness, so the following are UNVERIFIED:
+  //   1. that a 404 still renders NotFound and logs nothing;
+  //   2. that a non-404 still logs and renders the error card;
+  //   3. that the hook count stays stable across a 404 -> non-404 re-render
+  //      (the case the pre-fix code failed with "Rendered fewer hooks than
+  //      expected").
   useEffect(() => {
     if (isNotFound) return;
 
