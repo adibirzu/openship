@@ -3,7 +3,6 @@
  *
  * - `@intercom/messenger-js-sdk` was the in-app help widget.
  * - `autumn-js` / `autumn-js/react` was the billing/subscriptions SDK.
- * - `@zero/eslint-config` is a workspace package not present here.
  * - `brain.fallback.prompts` / `server/src/types` referenced AI agent
  *    code we removed when stripping the LLM dependency.
  *
@@ -35,11 +34,6 @@ declare module 'autumn-js/react' {
   export const AutumnProvider: any;
   const value: any;
   export default value;
-}
-
-declare module '@zero/eslint-config' {
-  const config: any;
-  export default config;
 }
 
 declare module '*brain.fallback.prompts' {
