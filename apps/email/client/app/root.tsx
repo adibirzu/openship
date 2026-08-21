@@ -120,27 +120,34 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
   let message = 'Oops!';
   let details = 'An unexpected error occurred.';
   let stack: string | undefined;
+  let isNotFound = false;
 
   if (isRouteErrorResponse(error)) {
     message = error.status === 404 ? '404' : 'Error';
     details =
       error.status === 404 ? 'The requested page could not be found.' : error.statusText || details;
-    if (error.status === 404) {
-      return <NotFound />;
-    }
+    isNotFound = error.status === 404;
   } else if (import.meta.env.DEV && error && error instanceof Error) {
     details = error.message;
     stack = error.stack;
   }
 
+  // Runs before the 404 early return below so the hook order stays stable across
+  // renders; a 404 is an expected route outcome, so it still logs nothing.
   useEffect(() => {
+    if (isNotFound) return;
+
     console.error(error);
     console.error({ message, details, stack });
 
     // Sentry error reporting was removed in Phase-1; self-hosted users
     // bring their own observability stack if any. Errors still log to
     // the console above.
-  }, [error, message, details, stack]);
+  }, [error, message, details, stack, isNotFound]);
+
+  if (isNotFound) {
+    return <NotFound />;
+  }
 
   return (
     <div className="dark:bg-background flex w-full items-center justify-center bg-white text-center">
