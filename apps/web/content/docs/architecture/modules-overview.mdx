@@ -39,7 +39,7 @@ Knowing what your apps are doing, and hearing about it.
 | Module | What it owns |
 |---|---|
 | [analytics](/docs/api/analytics) | Traffic and deployment statistics — request counts, status codes, top paths, deploy frequency and success rate — for the whole org or a single project. |
-| [health](/docs/api/health) | A tiny, unauthenticated endpoint that reports the instance is alive and which version it's running. Used by load balancers and Docker health checks. |
+| [health](/docs/api/health) | Unauthenticated probes: liveness (is the process alive — drives restarts), readiness (are Postgres and, when required, Redis up — drives load-balancer pool membership), and which version it's running. |
 | [notifications](/docs/api/notifications) | Where alerts come from and go to: the event categories, the channels you deliver on (email, webhook, Slack, in-app), and your per-event subscriptions. |
 
 ## People, access, and security

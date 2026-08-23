@@ -1,19 +1,20 @@
 ---
 title: Health API
-description: Public liveness and deployment-info probes for load balancers, Docker health checks, and clients discovering how an instance is configured.
+description: Public liveness, readiness, and deployment-info probes for load balancers, Docker health checks, and clients discovering how an instance is configured.
 ---
 
 import { TypeTable } from 'fumadocs-ui/components/type-table';
 
 The Health API is how anything outside Openship checks that an instance is alive and learns how it's set
 up — its version, auth mode, and which cloud (if any) it targets. Load balancers and Docker health checks
-hit `GET /api/health`; the CLI and dashboard read `GET /api/health/env` to decide which login flow to show.
-From the terminal it's the [`openship status`](/docs/cli/run) command. Both routes are available on every
+hit `GET /api/health`; load balancers decide whether to send it traffic with `GET /api/health/ready`; the CLI
+and dashboard read `GET /api/health/env` to decide which login flow to show.
+From the terminal it's the [`openship status`](/docs/cli/run) command. All routes are available on every
 instance (self-hosted, desktop, and cloud).
 
 <Callout title="Base path & auth">
 All paths are relative to your instance, under **`/api`** — e.g. `https://your-host/api/health`.
-**Both endpoints are public** — no token or session is required, so probes work before login and from
+**All three endpoints are public** — no token or session is required, so probes work before login and from
 load balancers. Authenticated calls elsewhere send a personal access token as a bearer header
 (`Authorization: Bearer <token>`, created with [`openship token create`](/docs/cli/access)); the dashboard
 uses a session cookie. See the [API overview](/docs/api) and [auth model](/docs/security/auth) for details.
@@ -24,6 +25,7 @@ uses a session cookie. See the [API overview](/docs/api) and [auth model](/docs/
 | Method & path | Permission | What it does |
 |---|---|---|
 | `GET /api/health` | public | Liveness probe — returns `{ status, timestamp }`. |
+| `GET /api/health/ready` | public | Readiness probe — `200` only when the required dependencies answer, `503` otherwise. |
 | `GET /api/health/env` | public | Static deployment info: mode, version, auth/team mode, and cloud URLs. |
 
 ## Liveness probe
@@ -32,12 +34,74 @@ uses a session cookie. See the [API overview](/docs/api) and [auth model](/docs/
 GET /api/health
 ```
 
-Returns `200` with a fixed body as long as the process is serving requests. Use it as a container or
-load-balancer health check — it touches no database and never requires auth.
+Returns `200` with a fixed body as long as the process is serving requests. It touches no database and
+never requires auth — which is exactly what a *restart* policy wants: a process that is alive should not
+be killed just because its database went away.
 
 ```bash
 curl https://your-host/api/health
 # → {"status":"ok","timestamp":"2026-07-19T04:29:00.000Z"}
+```
+
+<Callout title="Don't use liveness for load-balancer pool membership" type="warn">
+Because this route always answers `200`, an instance whose database is unreachable still looks healthy to
+anything probing it. Point **restart** policy (Docker `HEALTHCHECK`, Kubernetes `livenessProbe`) at
+`/api/health`, and point **traffic** policy (LB pool membership, Kubernetes `readinessProbe`) at
+`/api/health/ready` below.
+</Callout>
+
+## Readiness probe
+
+```
+GET /api/health/ready
+```
+
+Answers "should this instance receive traffic right now?" by probing the dependencies it cannot serve
+without:
+
+- **Postgres** — always. A trivial `select 1` round-trip, so it proves the embedded PGlite or remote
+  database actually answers.
+- **Redis** — only when this instance *requires* it (cloud mode, or `OPENSHIP_REQUIRE_REDIS=true`). In that
+  mode the job runner, cache store and rate-limit store force their Redis backends with no in-memory
+  fallback, so an unreachable Redis means the instance cannot serve correctly. On a self-hosted single-box
+  install Redis is optional and all three subsystems degrade to in-memory, so it reports `not_required` and
+  does not gate readiness.
+
+Returns `200` with `status: "ready"` when every required dependency is up, and `503` with
+`status: "not_ready"` when one is not. The body names the failing dependency and nothing more — this route
+is public, and driver errors carry connection strings, credentials and internal hostnames. For the detailed
+diagnosis use [`openship doctor`](/docs/cli/run), which reads the internal-token-gated deep health rollup.
+
+Per-dependency `status` is one of `up`, `down`, or `not_required`.
+
+```bash
+curl -i https://your-host/api/health/ready
+# → 200
+# {"status":"ready","checks":{"database":{"status":"up","latencyMs":3},"redis":{"status":"not_required"}},"timestamp":"..."}
+
+# with Postgres down:
+# → 503
+# {"status":"not_ready","checks":{"database":{"status":"down"},"redis":{"status":"not_required"}},"timestamp":"..."}
+```
+
+The route is deliberately **not** rate-limited (unlike `/api/health/env`): a load balancer probes from a
+single IP every few seconds, and a `429` would read as "unhealthy". Public database load is bounded by a
+short-lived result cache instead, so probing it faster does not mean probing the database faster.
+
+### Wiring it up
+
+```yaml
+# Kubernetes
+livenessProbe:
+  httpGet: { path: /api/health, port: 4000 }
+readinessProbe:
+  httpGet: { path: /api/health/ready, port: 4000 }
+  periodSeconds: 10
+```
+
+```
+# nginx / HAProxy upstream check
+health_check uri=/api/health/ready;
 ```
 
 ## Deployment info
@@ -79,6 +143,14 @@ openship status
 ```
 
 ## Errors you might see
+
+<Callout title="503 from /api/health/ready" type="warn">
+A required dependency is down — the `checks` object names which one. `database: "down"` means Postgres is
+unreachable (wrong `DATABASE_URL`, the database container is not up yet, or an embedded PGlite lock is
+held); `redis: "down"` means this instance requires Redis and cannot reach `REDIS_URL`. The instance is
+still running, so `GET /api/health` keeps returning `200` — that is the intended divergence. Run
+`openship doctor` for the detailed, token-gated diagnosis.
+</Callout>
 
 <Callout title="Connection refused / timeout" type="warn">
 These routes never return an auth or permission error — a failure means the process isn't reachable

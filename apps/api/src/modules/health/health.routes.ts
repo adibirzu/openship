@@ -7,6 +7,7 @@ import { cloudRuntimeTarget, env } from "../../config/env";
 import { rateLimiterFor } from "../../middleware/rate-limiter";
 import { APP_VERSION } from "../../lib/app-version";
 import { getAuthMode } from "../../lib/auth-mode";
+import { checkReadiness } from "./readiness";
 
 /** Running server version (apps/api/package.json, via lib/app-version — the same
  *  value sent to the cloud on every call). Lets the dashboard tell a self-hosted
@@ -53,6 +54,34 @@ healthRoutes.get("/", (c) => {
   // SaaS as a transfer TARGET before sending anything (GATE 3 probe) — an
   // instance import --wipe against the SaaS would truncate every tenant.
   return c.json({ status: "ok", cloudMode: env.CLOUD_MODE === true, timestamp: new Date().toISOString() });
+});
+
+/**
+ * GET /health/ready - READINESS. Answers "should this instance receive traffic
+ * right now?" by probing the dependencies it cannot serve without: Postgres
+ * always, Redis only when the environment contract requires it (REDIS_REQUIRED).
+ *
+ * Deliberately separate from the liveness probe above, which must keep
+ * answering 200 while a dependency is down — an orchestrator restarts a process
+ * that fails LIVENESS, so making `/health` dependency-aware would turn a
+ * database blip into a crash loop. Point container/LB *restart* policy at `/`
+ * and *pool membership* at `/ready`.
+ *
+ * The 503 body names which dependency is down and nothing else: this route is
+ * public, and driver errors carry connection strings, credentials and internal
+ * hostnames. The detailed diagnosis lives behind the internal token on
+ * `GET /api/system/health` (`openship doctor`).
+ *
+ * Not rate-limited, unlike `/env` below: an LB probes from a single IP on a
+ * short interval, and a 429 would read as "unhealthy". Public DB load is bounded
+ * by the short-lived probe cache in readiness.ts instead.
+ */
+healthRoutes.get("/ready", async (c) => {
+  const { ready, checks } = await checkReadiness();
+  return c.json(
+    { status: ready ? "ready" : "not_ready", checks, timestamp: new Date().toISOString() },
+    ready ? 200 : 503,
+  );
 });
 
 /** GET /health/env - static deployment info (no auth, cached by callers). Rate-
