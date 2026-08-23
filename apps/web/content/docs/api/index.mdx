@@ -69,8 +69,9 @@ are per rolling minute.
 | `webhook-ingress` | 120 / min | source IP | Inbound webhook deliveries |
 | `billing-portal` | 20 / min | org | Stripe portal / checkout creation |
 
-Every response carries `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset`. `/api/health` is
-never limited (load balancers and SSR poll it). On a self-hosted instance with neither `TRUST_PROXY` nor
+Every response carries `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset`. `/api/health`
+and `/api/health/ready` are never limited (load balancers and SSR poll them, and a `429` would read as
+"unhealthy"). On a self-hosted instance with neither `TRUST_PROXY` nor
 `OPENSHIP_PUBLIC_URL` set, requests arriving over loopback skip the ordinary limits — the `auth-tight` login
 gate always enforces.
 
@@ -107,7 +108,7 @@ route set by mode.
 
 | Base path | Covers | Availability |
 |---|---|---|
-| `/api/health` | Liveness + public deploy metadata | Both (unauthenticated) |
+| `/api/health` | Liveness, readiness, and public deploy metadata | Both (unauthenticated) |
 | `/api/auth` | Sessions, OAuth, org management (Better Auth) | Both |
 | `/api/projects` | Projects, env, deploy config | Both |
 | `/api/projects/:id/services` | Services within a project | Both |
